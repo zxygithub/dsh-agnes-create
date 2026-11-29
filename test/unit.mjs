@@ -1484,8 +1484,10 @@ await testAsync('侧栏：注册右侧栏标签类型与正文，按钮点开即
   const opens = [];
   const sidebarRight = { openTab(kind) { opens.push(kind); } };
   const sidebarRightTabs = { register(desc) { tabTypes.push(desc); return () => {}; } };
+  const panelCalls = [];
+  const layout = { selectPanel(id) { panelCalls.push(id); } };
   const ctx = {
-    get: (n) => (n === 'slots' ? fakeSlots : n === 'locale' ? loc : n === 'sidebarRight' ? sidebarRight : n === 'sidebarRightTabs' ? sidebarRightTabs : undefined),
+    get: (n) => (n === 'slots' ? fakeSlots : n === 'locale' ? loc : n === 'sidebarRight' ? sidebarRight : n === 'sidebarRightTabs' ? sidebarRightTabs : n === 'layout' ? layout : undefined),
     effect: (fn) => { const off = fn(); return typeof off === 'function' ? off : () => {}; },
     on() {},
     reflect: { get: () => undefined },
@@ -1513,15 +1515,32 @@ await testAsync('侧栏：注册右侧栏标签类型与正文，按钮点开即
 
     clientMod.__internals.getStore().set({});
     const before = opens.length;
-    clientMod.__internals.openInSidebar();
+    await clientMod.__internals.openInSidebar();
+    assert.ok(panelCalls.includes(null), '停靠前要先让出主栏（selectPanel(null)），否则右侧栏没有会话可挂');
     assert.equal(opens.length, before + 1, 'openInSidebar 要调 sidebarRight.openTab');
     assert.equal(opens[opens.length - 1], 'agnesCreate', 'openTab 的 kind 要与我们注册的一致');
 
-    // 宿主拒绝（比如当前没有会话、右侧栏不可用）时只提示，不抛给渲染层
-    sidebarRight.openTab = () => { throw new Error('no session'); };
-    clientMod.__internals.openInSidebar();
+    // 会话还没挂上时宿主会抛 no session surface —— 应当重试后成功，而不是直接失败
+    let attempts = 0;
+    sidebarRight.openTab = (kind) => {
+      attempts += 1;
+      if (attempts < 3) throw new Error('sidebarRight: no session surface is mounted');
+      opens.push(kind);
+    };
+    await clientMod.__internals.openInSidebar();
+    assert.equal(attempts, 3, '要等会话挂上后重试 openTab');
+    assert.equal(opens[opens.length - 1], 'agnesCreate');
+
+    // 一直挂不上会话：给出可读提示，不抛给渲染层
+    sidebarRight.openTab = () => { throw new Error('sidebarRight: no session surface is mounted'); };
+    await clientMod.__internals.openInSidebar();
     const notice = clientMod.__internals.getStore().raw().notice;
-    assert.ok(/无法停靠到侧栏/.test(notice), '失败要写成可读提示：' + notice);
+    assert.ok(/没找到可停靠的会话/.test(notice), '失败要写成可读提示：' + notice);
+
+    // 其它错误（比如类型没注册）直接报错文案
+    sidebarRight.openTab = () => { throw new Error('sidebarRightTabs: unknown kind'); };
+    await clientMod.__internals.openInSidebar();
+    assert.ok(/无法停靠到侧栏/.test(clientMod.__internals.getStore().raw().notice));
   } finally {
     globalThis.fetch = prevFetch;
   }
