@@ -354,6 +354,7 @@ await testAsync('视频：默认纯文本，不带 images / first_frame', async 
   assert.equal(videoBodies[0].mode, 'text');
   assert.equal(videoBodies[0].images, undefined);
   assert.equal(videoBodies[0].first_frame, undefined);
+  assert.equal(videoBodies[0].aspect_ratio, '16:9', '非关键帧要带画幅');
   globalThis.fetch = realFetch;
 });
 
@@ -387,6 +388,7 @@ await testAsync('视频：首帧优先于参考图，不给 images', async () =>
   assert.equal(videoBodies[0].mode, 'keyframe');
   assert.equal(videoBodies[0].first_frame, dataUri);
   assert.equal(videoBodies[0].images, undefined, 'keyframe 模式不该带参考图');
+  assert.equal(videoBodies[0].aspect_ratio, undefined, 'keyframe 不该带 aspect_ratio（上游会 400）');
   globalThis.fetch = realFetch;
 });
 
@@ -1533,6 +1535,15 @@ await testAsync('侧栏：停靠时走紧凑版式，网格两列、密度按钮
   assert.ok(src.includes('.agn-sidebar .agn-grid { grid-template-columns: repeat(2, 1fr); }'), '窄栏网格两列');
   assert.ok(src.includes('.agn-sidebar .agn-density { display: none; }'), '窄栏不再显示密度开关');
   assert.ok(src.includes('agn-dock'), '按钮有独立 class 便于样式');
+});
+
+await testAsync('视频：关键帧模式下画幅改成只读提示（上游不接受 aspect_ratio）', async () => {
+  const src = await readFile(join(LIB, 'client.js'), 'utf8');
+  assert.ok(src.includes('const frameMode = Boolean(s.vFirst || s.vLast);'), '应有关键帧判定');
+  assert.ok(src.includes('T("跟随首帧")'), '关键帧模式应显示「跟随首帧」');
+  assert.ok(src.includes('frameMode') && src.includes('? React.createElement("span"'), '画幅控件应按 frameMode 分支');
+  const core = await readFile(join(LIB, 'agnes.js'), 'utf8');
+  assert.ok(core.includes("if (mode !== 'keyframe') body.aspect_ratio = ratio;"), 'body 只在非关键帧带 aspect_ratio');
 });
 
 /* 收尾：停掉任务引擎、复原用户数据 */
