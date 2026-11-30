@@ -1506,6 +1506,7 @@ await testAsync('侧栏：注册右侧栏标签类型与正文，按钮点开即
     assert.equal(desc.guide[0].kind, undefined, '入口胶囊不带 kind，由类型自己决定');
     assert.equal(desc.guide[0].title(), 'Agnes创作');
     assert.equal(desc.guide[0].description(), '出图 / 出视频');
+    assert.equal(typeof desc.guide[0].icon, 'function', '引导页入口要带图标（否则宿主画占位方块）');
 
     assert.ok(injected.includes('sidebar.right.pane.tab'), '正文注册进右侧栏 slot');
     const body = registered.find((x) => x.name === 'sidebar.right.pane.tab');
