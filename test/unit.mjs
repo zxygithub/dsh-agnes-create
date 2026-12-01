@@ -410,7 +410,10 @@ const React = {
 
 const documentStub = {
   head: { appendChild: (el) => cssText.push(el.textContent || '') },
-  createElement: () => ({ dataset: {}, textContent: '', setAttribute() {} }),
+  createElement: (tag) => (tag === 'canvas'
+    // shrinkImage 会画到 canvas 再 toBlob；这里给个最小桩，别让下采样直接抛
+    ? { width: 0, height: 0, getContext: () => ({ drawImage() {} }), toBlob: (cb) => cb(new Blob([new Uint8Array(64)], { type: 'image/png' })) }
+    : { dataset: {}, textContent: '', setAttribute() {} }),
   querySelectorAll: () => [],
   body: { appendChild() {} },
 };
@@ -602,6 +605,73 @@ test('关键帧：从生成结果取图时忽略非图片条目', async () => {
   assert.equal(s.get().vFirst, null);
   await s.setFrameFromResult('first', null);
   assert.equal(s.get().vFirst, null);
+});
+
+await testAsync('关键帧：首帧和尾帧可以是两张不同的图（别再被同一张顶掉）', async () => {
+  const s = createStore();
+  s.set({ vFirst: null, vLast: null });
+  const prevFetch = globalThis.fetch;
+  const prevBitmap = globalThis.createImageBitmap;
+  const prevReader = globalThis.FileReader;
+  const blob = new Blob([new Uint8Array(1024)], { type: 'image/png' });
+  globalThis.fetch = async () => ({ ok: true, status: 200, blob: async () => blob });
+  globalThis.createImageBitmap = async () => ({ width: 640, height: 480, close() {} });
+  globalThis.FileReader = class {
+    readAsDataURL() { this.result = 'data:image/png;base64,AAAA'; setTimeout(() => this.onload && this.onload(), 0); }
+  };
+  try {
+    await s.setFrameFromResult('first', { kind: 'image', filename: 'a.png' });
+    await s.setFrameFromResult('last', { kind: 'image', filename: 'b.png' });
+    const st = s.get();
+    assert.equal(st.vFirst && st.vFirst.name, 'a.png', '首帧应是 a.png');
+    assert.equal(st.vLast && st.vLast.name, 'b.png', '尾帧应是 b.png');
+  } finally {
+    globalThis.fetch = prevFetch;
+    globalThis.createImageBitmap = prevBitmap;
+    globalThis.FileReader = prevReader;
+  }
+});
+
+await testAsync('选图池：把输出目录里的图片也加进来（历史被清空后仍有图可选）', async () => {
+  const s = createStore();
+  const prevFetch = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url) => {
+    seen.push(String(url));
+    if (String(url).startsWith('/agnes/library')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          outDir: '/data/out',
+          files: [
+            { name: 'disk1.png', filename: 'disk1.png', kind: 'image' },
+            { name: 'clip.mp4', filename: 'clip.mp4', kind: 'video' },
+            { name: 'disk2.png', filename: 'disk2.png', kind: 'image' },
+          ],
+        }),
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({ ok: false }) };
+  };
+  try {
+    s.set({ history: [], result: { kind: 'image', filename: 'cur.png' }, pickPool: [] });
+    await s.loadPickPool();
+    const pool = s.get().pickPool.map((e) => e.filename);
+    assert.deepEqual(pool, ['cur.png', 'disk1.png', 'disk2.png'], '结果 + 输出目录里的图片，且不混入视频');
+    assert.ok(seen.some((u) => u.startsWith('/agnes/library')), '应请求 /agnes/library');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+await testAsync('选图池：打开「＋ 结果」会去加载池子，选择器读池子并提示可选数量', async () => {
+  const src = await readFile(join(LIB, 'client.js'), 'utf8');
+  assert.ok(src.includes('if (open) void loadPickPool();'), '打开选择器时要加载池子');
+  assert.ok(src.includes('const pickPool = Array.isArray(s.pickPool)'), '渲染层应优先用池子');
+  assert.ok(src.includes('agn-frame-pick-note'), '关键帧选择器要提示可选数量');
+  assert.ok(src.includes('T("{n} 张可选", { n: pickPool.length })'), '应显示「N 张可选」');
 });
 
 test('「＋ 结果」候选：当前结果区那张也算，和历史按文件名去重', () => {
