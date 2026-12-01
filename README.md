@@ -7,7 +7,17 @@
 - 出图：`agnes-image-2.5-flash` — 支持 `1K`/`2K`/`3K`/`4K` 与 8 种宽高比
 - 出视频：`agnes-video-2.5-flash` — 720P，4–12 秒，异步任务带百分比进度
 - Key 文件位置、输出目录都能在界面里改，改完即时生效
-- 最近 8 条生成结果可回看，一键清空界面（不删文件）
+- 最近 24 条生成结果可回看（重启不丢），一键清空界面（不删文件）
+
+## 界面
+
+![主面板：图片模式](https://raw.githubusercontent.com/zxygithub/dsh-agnes-create/main/docs/screenshots/01-panel.webp)
+
+![图生图 / 多图合成：两只参考图加文字要求重绘](https://raw.githubusercontent.com/zxygithub/dsh-agnes-create/main/docs/screenshots/02-img2img.webp)
+
+![视频模式：首帧 + 尾帧关键帧，画幅跟随图片](https://raw.githubusercontent.com/zxygithub/dsh-agnes-create/main/docs/screenshots/03-video.webp)
+
+![停靠到右侧栏：与对话并排，同一个面板、紧凑版式](https://raw.githubusercontent.com/zxygithub/dsh-agnes-create/main/docs/screenshots/04-batch.webp)
 
 ## 安装
 
