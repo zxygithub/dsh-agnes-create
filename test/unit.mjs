@@ -305,6 +305,45 @@ await testAsync('listLibrary：分类、两种字段名、按时间倒序、带�
   await rm(dir, { recursive: true, force: true });
 });
 
+await testAsync('删除：物理删除输出目录里的文件，并从历史里摘掉', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'agnes-del-'));
+  await writeFile(join(dir, 'keep.png'), makePng());
+  await writeFile(join(dir, 'drop.png'), makePng());
+  await backup(HISTORY_FILE);
+  await A.clearHistory();
+  await A.appendHistory({ filename: 'drop.png', kind: 'image', bytes: 1 });
+  await A.appendHistory({ filename: 'keep.png', kind: 'image', bytes: 1 });
+
+  const out = await A.deleteLibraryFile(dir, 'drop.png');
+  assert.equal(out.ok, true);
+  assert.equal(out.name, 'drop.png');
+  assert.equal(out.kind, 'image');
+  await assert.rejects(access(join(dir, 'drop.png')), '文件应该真的没了');
+  await access(join(dir, 'keep.png'));
+
+  const { entries } = await A.readHistory();
+  assert.deepEqual(entries.map((e) => e.filename), ['keep.png'], '历史里那一条也要摘掉');
+  await rm(dir, { recursive: true, force: true });
+});
+
+await testAsync('删除：只认输出目录里的纯文件名，图片 / 视频之外的拒绝', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'agnes-del-'));
+  await writeFile(join(dir, 'a.png'), makePng());
+  await writeFile(join(dir, 'notes.txt'), Buffer.from('x'));
+  await mkdir(join(dir, 'sub'));
+
+  // 带路径的写法按 basename 处理（safeName 的老约定），只会落在 outDir 里，不会跳出去
+  await assert.rejects(A.deleteLibraryFile(dir, 'a b.png'), /文件名不合法/);
+  await assert.rejects(A.deleteLibraryFile(dir, 'notes.txt'), /只允许删除图片或视频/);
+  await assert.rejects(A.deleteLibraryFile(dir, 'ghost.png'), /文件不存在/);
+  await assert.rejects(A.deleteLibraryFile(dir, 'sub'), /只允许删除图片或视频/);
+  await assert.rejects(A.deleteLibraryFile(join(dir, 'nope'), 'a.png'), /输出目录不存在/);
+  const viaPath = await A.deleteLibraryFile(dir, '../a.png');
+  assert.equal(viaPath.name, 'a.png', '只取 basename，仍然删的是 outDir 里的同名文件');
+  await assert.rejects(access(join(dir, 'a.png')));
+  await rm(dir, { recursive: true, force: true });
+});
+
 await testAsync('历史：去重置顶、上限 24、清空', async () => {
   await backup(HISTORY_FILE);
   await A.clearHistory();
@@ -447,6 +486,8 @@ test('client：apply 后样式已注入', () => {
   assert.ok(all.includes('.agn-prompt'), '缺少提示词浮层样式');
   assert.ok(all.includes('.agn-presets'), '缺少提示词预设样式');
   assert.ok(all.includes('.agn-frame-from'), '缺少「＋ 结果」样式');
+  assert.ok(all.includes('.agn-lib-del'), '缺少缩略图删除图标样式');
+  assert.ok(all.includes('.agn-lib-confirm'), '缺少删除确认条样式');
   assert.ok(all.includes('.agn-thumb video'), '视频缩略图样式缺失');
   const pointerNone = (all.match(/pointer-events:\s*none/g) || []).length;
   assert.ok(pointerNone >= 3, `缩略图里 <video> 必须不影响点击，实际只有 ${pointerNone} 处`);
@@ -460,9 +501,29 @@ test('store：方法齐全', () => {
     'toggleFramePick', 'setFrameFromResult', 'useResultAsFrame',
     'copyPath', 'reveal', 'downloadResult', 'cancel', 'resumeTasks',
     'loadHistory', 'run', 'clear',
+    'askDelete', 'cancelDelete', 'confirmDelete',
   ]) {
     assert.equal(typeof s[name], 'function', `缺少 ${name}`);
   }
+});
+
+await testAsync('删除：客户端每个缩略图都有删除图标，且先确认再物理删除', async () => {
+  const src = await readFile(join(ROOT, 'lib', 'client.js'), 'utf8');
+  for (const needle of [
+    'className: "agn-lib-del"',
+    'store.askDelete(f)',
+    'e.stopPropagation()',
+    'pendingDelete',
+    'store.confirmDelete()',
+    '"/agnes/delete"',
+    'method: "POST"',
+    '物理删除',
+  ]) {
+    assert.ok(src.includes(needle), `缺少 ${needle}`);
+  }
+  // 缩略图不能再是 <button>：里面套删除按钮会变成按钮套按钮
+  assert.ok(!src.includes('libraryShown.map((f) => React.createElement("button"'),
+    '缩略图应该是 div + role=button，避免嵌套按钮');
 });
 
 test('store：初始状态', () => {
@@ -913,6 +974,28 @@ await testAsync('GET /agnes/library：返回目录清单', async () => {
   assert.equal(out.json.ok, true);
   assert.ok(Array.isArray(out.json.files));
   assert.equal(typeof out.json.outDir, 'string');
+});
+
+await testAsync('POST /agnes/delete：真的删掉输出目录里的文件，并回 ok', async () => {
+  const cfg = await A.resolvePaths();
+  await mkdir(cfg.outDir, { recursive: true });
+  const victim = join(cfg.outDir, 'del-route-test.png');
+  await writeFile(victim, makePng());
+  const out = await callRoute('/agnes/delete', 'POST', { name: 'del-route-test.png' });
+  assert.equal(out.status, 200);
+  assert.equal(out.json.ok, true);
+  assert.equal(out.json.name, 'del-route-test.png');
+  await assert.rejects(access(victim), '文件应该被物理删除');
+});
+
+await testAsync('POST /agnes/delete：缺名字 / 方法不对 / 文件不存在都应失败', async () => {
+  assert.equal((await callRoute('/agnes/delete', 'GET')).status, 405);
+  const noName = await callRoute('/agnes/delete', 'POST', {});
+  assert.equal(noName.status, 400);
+  assert.match(noName.json.error, /缺少 name/);
+  const ghost = await callRoute('/agnes/delete', 'POST', { name: 'not-there-xyz.png' });
+  assert.equal(ghost.status, 400);
+  assert.match(ghost.json.error, /不存在/);
 });
 
 await testAsync('GET /agnes/history：过滤输出目录里已不存在的条目', async () => {
