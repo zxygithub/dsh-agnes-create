@@ -29,6 +29,8 @@ dsh plugin --profile <profile> add dsh-agnes-create
 
 装好后面板出现在左侧边栏，标签为 **Agnes创作**。
 
+> 兼容 DSH `0.2.2` 及以上的 `0.2.x` / `0.3.x` / `0.4.x`（含 `0.4.0-rc.1`）：`engines.dsh` 声明为 `^0.2.2-rc.5 || ^0.3.0-rc.1 || ^0.4.0-rc.1`。
+
 ## 准备 API Key
 
 插件从文件读取 Key，**不接受把 Key 写在配置里或代码里**。默认路径：
